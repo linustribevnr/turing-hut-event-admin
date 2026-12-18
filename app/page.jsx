@@ -7,6 +7,9 @@ import EventEditor from "./components/EventEditor";
 import Toast from "./components/Toast";
 import ConfirmDialog from "./components/ConfirmDialog";
 
+const SESSION_KEY = "adminSession";
+const SESSION_TTL_MS = 24 * 60 * 60 * 1000; // 24 hours
+
 export default function Home() {
 	const [pat, setPat] = useState("");
 	const [isAuthenticated, setIsAuthenticated] = useState(false);
@@ -87,6 +90,16 @@ export default function Home() {
 			setOctokit(oktokitInstance);
 			setIsAuthenticated(true);
 			setError("");
+			localStorage.setItem(
+				SESSION_KEY,
+				JSON.stringify({
+					pat,
+					baseRepoPath,
+					targetFolderPath,
+					imagePath,
+					expiresAt: Date.now() + SESSION_TTL_MS,
+				})
+			);
 			showToast(`Welcome, ${user.login}! 🎉`, "success");
 			console.log("Authenticated as:", user.login);
 			// Load events immediately after authentication
@@ -412,6 +425,44 @@ export default function Home() {
 		setEditingEvent(null);
 		setIsAdding(false);
 	};
+
+	// Restore a saved admin session (valid for 24 hours)
+	useEffect(() => {
+		try {
+			const saved = JSON.parse(localStorage.getItem(SESSION_KEY));
+			if (!saved) return;
+			if (!saved.expiresAt || Date.now() >= saved.expiresAt) {
+				localStorage.removeItem(SESSION_KEY);
+				return;
+			}
+			setPat(saved.pat);
+			setBaseRepoPath(saved.baseRepoPath);
+			setTargetFolderPath(saved.targetFolderPath);
+			setImagePath(saved.imagePath);
+			setOctokit(new Octokit({ auth: saved.pat }));
+			setIsAuthenticated(true);
+		} catch {
+			localStorage.removeItem(SESSION_KEY);
+		}
+	}, []);
+
+	// Log out automatically once the 24-hour session expires
+	useEffect(() => {
+		if (!isAuthenticated) return;
+		let saved;
+		try {
+			saved = JSON.parse(localStorage.getItem(SESSION_KEY));
+		} catch {}
+		if (!saved?.expiresAt) return;
+		const timer = setTimeout(() => {
+			localStorage.removeItem(SESSION_KEY);
+			setIsAuthenticated(false);
+			setOctokit(null);
+			setPat("");
+			showToast("Session expired. Please log in again.", "error");
+		}, Math.max(0, saved.expiresAt - Date.now()));
+		return () => clearTimeout(timer);
+	}, [isAuthenticated]);
 
 	useEffect(() => {
 		if (isAuthenticated && octokit) {
